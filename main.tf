@@ -11,6 +11,7 @@ variable "env_prefix" {}
 variable "my_ip" {}
 variable "instance_type" {}
 variable "public_key_path" {}
+variable "private_key_path" {}
 
 # Creating a new VPC with a subnet
 
@@ -136,7 +137,43 @@ resource "aws_instance" "my-app-server" {
   associate_public_ip_address = true
   key_name = aws_key_pair.ssh-key.key_name
 
-  user_data = file("entry-script-data.sh")
+# user_data = file("entry-script-data.sh")
+
+# Using terraform provisioners to run script after instance is created
+  connection {
+    type        = "ssh"
+    user        = "ec2-user"
+    private_key = file(var.private_key_path)
+    host = self.public_ip
+
+  provisioner "file" {
+    source      = "entry-script-data.sh"
+    destination = "/home/ec2-user/entry-script-data.sh"
+  } 
+
+  provisioner "remote-exec" {
+    script = file("entry-script-data.sh")
+  }
+
+# if I want to run same file on a different instance.
+
+  provisioner "file" {
+    source      = "another-script.sh"
+    destination = "/home/ec2-user/another-script.sh"
+
+    connection {
+      type        = "ssh"
+      user        = "ec2-user"
+      private_key = file(var.private_key_path)
+      host = another_server.public_ip
+    }
+  }
+
+# local provisioner to run script on local machine after instance is created
+
+  provisioner "local-exec" {
+    command = "echo ${self.public_ip} >> instance_ips.txt"
+  }
 
   tags = {
     Name = "${var.env_prefix}-server"
