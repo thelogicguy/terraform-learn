@@ -2,18 +2,7 @@ provider "aws" {
   region = "us-east-1"
 }
 
-# Variables
-
-variable "vpc_cidr_blocks" {}
-variable "subnet_cidr_blocks" {}
-variable "avail_zones" {}
-variable "env_prefix" {}
-variable "my_ip" {}
-variable "instance_type" {}
-variable "public_key_path" {}
-
 # Creating a new VPC with a subnet
-
 resource "aws_vpc" "my-app-vpc" {
   cidr_block = var.vpc_cidr_blocks
   tags = {
@@ -21,132 +10,23 @@ resource "aws_vpc" "my-app-vpc" {
   }
 }
 
-resource "aws_subnet" "my-app-subnet-1" {
-    vpc_id = aws_vpc.my-app-vpc.id
-    cidr_block = var.subnet_cidr_blocks
-    availability_zone = var.avail_zones
-    tags = {
-      Name = "${var.env_prefix}-subnet-1"
-    }
+module "myapp-subnet" {
+  source = "./modules/subnet"
+  subnet_cidr_blocks = var.subnet_cidr_blocks # referenced from the root module (variables.tf/terraform.tfvars)
+  avail_zones = var.avail_zones
+  env_prefix = var.env_prefix
+  vpc_id = aws_vpc.my-app-vpc.id # referenced from the VPC resource created above
+  # default_route_table_id = aws_vpc.my-app-vpc.default_route_table_id
 }
 
-# Internet Gateway and Route Table
-
-resource "aws_internet_gateway" "my-app-igw" {
+module "myapp-server" {
+  source = "./modules/webserver"
   vpc_id = aws_vpc.my-app-vpc.id
-  tags = {
-    Name = "${var.env_prefix}-igw"
-  }
-}
-
-resource "aws_route_table" "my-app-route-table" {
-  vpc_id = aws_vpc.my-app-vpc.id
-  route {
-    cidr_block = "0.0.0.0/0"
-    gateway_id = aws_internet_gateway.my-app-igw.id
-  }
-
-  tags = {
-    Name = "${var.env_prefix}-rtb"
-  }
-}
-
-resource "aws_route_table_association" "a-rtb" {
-  subnet_id      = aws_subnet.my-app-subnet-1.id
-  route_table_id = aws_route_table.my-app-route-table.id
-}
-
-# Default Route Table (Optional)
-
-/*resource "aws_default_route_table" "default" {
-  default_route_table_id = aws_vpc.my-app-vpc.default_route_table_id
-
-  route {
-    cidr_block = "0.0.0.0"
-    gateway_id = aws_internet_gateway.my-app-igw.id
-  }
-  tags = {
-    Name = "${var.env_prefix}-main-rtb"
-  }
-}*/
-
-resource "aws_security_group" "my-app-sg" {
-  vpc_id = aws_vpc.my-app-vpc.id
-  name   = "${var.env_prefix}-sg"
-
-  ingress {
-    from_port   = 22
-    to_port     = 22
-    protocol    = "tcp"
-    cidr_blocks = "${var.my_ip}"
-    description = "SSH access from my IP"
-  }
-
-  ingress {
-    from_port = 8080
-    to_port = 8080
-    protocol = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
-    description = "HTTP access from anywhere"
-  }
-
-  egress {
-    from_port = 0
-    to_port = 0
-    protocol = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
-    prefix_list_ids = []
-    description = "Allow all outbound traffic"
-  }
-
-  tags = {
-    Name = "${var.env_prefix}-sg"
-  }
-}
-
-data "aws_ami" "latest-amazon-linux-image" {
-  most_recent = true
-  owners     = ["amazon"]
-  filter {
-    name   = "name"
-    values = ["al2023-ami-2023*-kernel-6.1-x86_64"]
-  }
-  filter {
-    name   = "virtualization-type"
-    values = ["hvm"]
-  }
-  
-}
-
-resource "aws_key_pair" "ssh-key" {
-  key_name   = "dev-key-pair"
-  public_key = file(var.public_key_path)
-
-  tags = {
-    Name = "${var.env_prefix}-key"
-  }
-}
-
-resource "aws_instance" "my-app-server" {
-  ami           = data.aws_ami.latest-amazon-linux-image.id
+  subnet_id = module.myapp-subnet.subnet.id
   instance_type = var.instance_type
-  subnet_id     = aws_subnet.my-app-subnet-1.id
-  vpc_security_group_ids = [aws_security_group.my-app-sg.id]
-  availability_zone = var.avail_zones
-  associate_public_ip_address = true
-  key_name = aws_key_pair.ssh-key.key_name
-
-  user_data = file("entry-script-data.sh")
-
-  tags = {
-    Name = "${var.env_prefix}-server"
-  }
+  public_key_path = var.public_key_path
+  my_ip = var.my_ip
+  avail_zones = var.avail_zones
+  env_prefix = var.env_prefix
+  image_name = var.image_name
 }
-
-output "aws_ami_id" {
-  value       = data.aws_ami.latest-amazon-linux-image.id
-}
-
-output "instance_public_ip" {
-  value = aws_instance.my-app-server.public_ip
-} 
